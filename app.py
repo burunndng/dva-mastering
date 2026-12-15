@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
@@ -72,9 +73,9 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 
 
-@app.get("/")
-def status() -> dict[str, str]:
-    return {"app": "DVA Mastering", "mcp": "/mcp"}
+@app.get("/", response_class=HTMLResponse)
+def studio() -> str:
+    return (ROOT / "index.html").read_text(encoding="utf-8")
 
 
 app.mount("/", mcp.streamable_http_app())
