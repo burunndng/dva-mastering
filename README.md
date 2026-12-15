@@ -94,3 +94,24 @@ shelf bands take gain in dB. High-pass and low-pass bands take a slope of
 6 or 12 dB per octave. Use `--bypass-band 3` to omit the third band from
 a render. Repeat the flag to bypass more bands. Existing `--eq HZ Q DB`
 options still work and add bell bands before the typed bands.
+
+## Dynamic EQ and mid/side
+
+```sh
+python3 mastering.py master premaster.wav master.wav \
+  --dynamic 3200 2 -30 6 15 120 \
+  --mid-band bell 250 1 -1.5 \
+  --side-band high-pass 90 0.707 12 \
+  --side-dynamic 7000 2 -34 4 12 100 --limit
+```
+
+Dynamic bands cut above threshold. The arguments are frequency in Hz, Q,
+detector threshold in dBFS, maximum center cut in dB, attack in ms, and
+release in ms. Threshold applies to the filtered detector signal.
+Each band detects at its own center frequency. Stereo dynamic bands
+detect on each channel independently.
+
+Use repeatable `--mid-band` and `--side-band` for static EQ. Use
+`--mid-dynamic` and `--side-dynamic` for dynamic EQ. Stereo EQ runs first.
+Within each route, static bands precede dynamic bands. The mid and side
+signals are decoded back to stereo before compression, gain, and limiting.
