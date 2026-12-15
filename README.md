@@ -155,3 +155,9 @@ Render to audition or download a 24-bit PCM WAV. The decoder uses the rate from
 RIFF WAV headers and defaults to 48 kHz for other formats. Browser effects use
 native-rate processing and sample peaks. Use the CLI for oversampling, dynamic
 EQ, LUFS and true-peak checks.
+
+The optional A/B monitor match attenuates the louder version using whole-track
+stereo RMS; it does not change the export, measure LUFS or guarantee seamless
+switching. Matching is unavailable until a master has been rendered. Click the
+waveform to seek, or set loop start and end points from the current playback
+position. Loop timing uses media time updates and is not sample-accurate.

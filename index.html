@@ -20,7 +20,7 @@ canvas{width:100%;height:90px;background:#111715;border-radius:6px;margin-top:14
 </style></head>
 <body><main><header><h1>DVA Mastering</h1><span class="sub">Browser studio</span></header>
 <div class="layout">
-<section class="wide"><h2>Premaster</h2><input type="file" id="file" accept="audio/*"><canvas id="wave" width="900" height="120" aria-label="Track waveform"></canvas><audio id="player" controls></audio><output id="status" aria-live="polite">Choose a stereo audio file to begin.</output></section>
+<section class="wide"><h2>Premaster</h2><input type="file" id="file" accept="audio/*"><canvas id="wave" width="900" height="120" aria-label="Track waveform; click to seek"></canvas><audio id="player" controls></audio><div class="row"><button class="secondary" id="loopStart" disabled>Set loop start</button><button class="secondary" id="loopEnd" disabled>Set loop end</button><button class="secondary" id="loopClear" disabled>Clear loop</button><span id="loopStatus" class="sub">Loop off</span></div><output id="status" aria-live="polite">Choose a stereo audio file to begin.</output></section>
 <section class="wide"><div class="row"><h2>Equaliser</h2><button id="add">+ Band</button><button class="secondary" id="reset">Reset chain</button></div>
 <div id="bands"></div></section>
 <section><h2>Dynamics</h2><div id="dyn"></div></section>
@@ -28,6 +28,7 @@ canvas{width:100%;height:90px;background:#111715;border-radius:6px;margin-top:14
 <section><h2>Stereo & colour</h2><div id="colour"></div></section>
 <section class="wide"><h2>Output</h2><div id="out"></div><div class="row">
 <button id="render" disabled>Render master</button><button class="secondary" id="original" disabled>A · Original</button><button class="secondary" id="master" disabled>B · Master</button>
+<label><input type="checkbox" id="match"> Match A/B by RMS level</label>
 <a id="download" class="download" hidden>Download WAV</a></div><output id="result" aria-live="polite"></output></section>
 </div></main>
 <style>
@@ -41,7 +42,7 @@ b{font:14px monospace;color:#b4e7bd;text-align:right}h2{margin:0}.row{margin-bot
 <script>
 const $=id=>document.getElementById(id);
 const player=$('player'), message=$('result');
-let track, original, master, version=0, selection=0, busy=false;
+let track, original, master, version=0, selection=0, busy=false, originalRms=0, masterRms=0;
 const db=x=>10**(x/20);
 const val=id=>Number($(id).value);
 function invalidate(){
@@ -49,6 +50,7 @@ function invalidate(){
  $('download').hidden=true;
  $('download').removeAttribute('href');
  $('master').disabled=true;
+ masterRms=0;player.volume=1;
  if(master){
    if(player.src===master){player.pause();player.src=original}
    URL.revokeObjectURL(master);
@@ -91,7 +93,7 @@ controls('dyn',[
 controls('colour',[
  ['width','Width · %',0,200,1,100],['drive','Saturation · dB',0,24,.5,0],['mix','Wet · %',0,100,1,50],['clip','Hard clip · dBFS',-18,0,.1,0]]);
 controls('out',[['gain','Gain · dB',-24,18,.1,0],['ceiling','Limiter · dBFS',-12,0,.1,-1]]);
-document.querySelector('main').addEventListener('input',e=>{if(e.target.id!=='file')invalidate()});
+document.querySelector('main').addEventListener('input',e=>{if(e.target.id!=='file'&&e.target.id!=='match')invalidate()});
 $('reset').onclick=()=>{
  for(const slider of document.querySelectorAll('[type=range]')){slider.value=slider.defaultValue;slider.oninput()}
  $('bands').replaceChildren();band('lowshelf',90);band();band('highshelf',8500);
@@ -105,11 +107,19 @@ function wavRate(bytes){
    const size=view.getUint32(pos+4,true);pos+=8+size+(size%2);
  }
 }
+let loopStart=null,loopEnd=null;
+function resetLoop(){loopStart=null;loopEnd=null;$('loopStatus').textContent='Loop off';$('loopClear').disabled=true}
+$('loopStart').onclick=()=>{loopStart=player.currentTime;loopEnd=null;$('loopClear').disabled=false;$('loopStatus').textContent='Start '+loopStart.toFixed(2)+' s · set an end'};
+$('loopEnd').onclick=()=>{if(loopStart===null||player.currentTime<=loopStart){$('loopStatus').textContent='Set an end after the start';return}loopEnd=player.currentTime;$('loopClear').disabled=false;$('loopStatus').textContent='Loop '+loopStart.toFixed(2)+'–'+loopEnd.toFixed(2)+' s'};
+$('loopClear').onclick=resetLoop;
+player.addEventListener('timeupdate',()=>{if(loopStart!==null&&loopEnd!==null&&player.currentTime>=loopEnd)player.currentTime=loopStart});
+$('wave').onclick=e=>{if(!track)return;const bounds=$('wave').getBoundingClientRect();player.currentTime=Math.max(0,Math.min(1,(e.clientX-bounds.left)/bounds.width))*track.duration};
 $('file').onchange=async()=>{
  const token=++selection,file=$('file').files[0];
  track=null;invalidate();player.pause();player.removeAttribute('src');player.load();
  if(original)URL.revokeObjectURL(original);
  $('original').disabled=$('render').disabled=true;
+ resetLoop();$('loopStart').disabled=$('loopEnd').disabled=true;
  const pen=$('wave').getContext('2d');pen.clearRect(0,0,900,120);
  if(!file)return;
  $('status').textContent='Decoding…';
@@ -119,8 +129,9 @@ $('file').onchange=async()=>{
    const decoded=await new OfflineAudioContext(2,1,rate||48000).decodeAudioData(bytes);
    if(token!==selection)return;
    if(decoded.numberOfChannels!==2)throw Error('Choose stereo audio.');
-   track=decoded;original=URL.createObjectURL(file);player.src=original;
+   track=decoded;originalRms=stereoRms(track);original=URL.createObjectURL(file);player.src=original;
    $('original').disabled=false;$('render').disabled=busy;
+   $('loopStart').disabled=$('loopEnd').disabled=false;
    $('status').textContent=file.name+' · '+track.sampleRate+' Hz working rate · '+track.duration.toFixed(1)+' s';
    for(let ch=0;ch<2;ch++){
      const data=track.getChannelData(ch);pen.fillStyle=ch?'#65afc2':'#a1e2b7';
@@ -132,9 +143,21 @@ $('file').onchange=async()=>{
    }
  }catch(e){if(token===selection)$('status').textContent='Decode failed. '+e.message}
 };
+function stereoRms(buffer){
+ let sum=0;const left=buffer.getChannelData(0),right=buffer.getChannelData(1);
+ for(let i=0;i<left.length;i++)sum+=left[i]*left[i]+right[i]*right[i];
+ return Math.sqrt(sum/(2*left.length))||0;
+}
+function updateMonitorLevel(){
+ const active=player.src===master?masterRms:originalRms;
+ const target=Math.min(originalRms,masterRms);
+ player.volume=$('match').checked&&master&&active>0?Math.min(1,target/active):1;
+}
+$('match').onchange=updateMonitorLevel;
 function listen(url){
  const time=player.currentTime;
- player.src=url;player.currentTime=time;player.play().catch(e=>message.textContent=e.message);
+ const wasPlaying=!player.paused;player.src=url;player.currentTime=time;updateMonitorLevel();
+ if(wasPlaying)player.play().catch(e=>message.textContent=e.message);
 }
 $('original').onclick=()=>listen(original);
 $('master').onclick=()=>listen(master);
@@ -258,8 +281,10 @@ $('render').onclick=async()=>{
    const audio=await equalize(track);
    if(current!==version)return;
    const stats=processAudio(audio);
+   masterRms=stereoRms(audio);
    if(master)URL.revokeObjectURL(master);
    master=URL.createObjectURL(encode(audio));
+   updateMonitorLevel();
    $('master').disabled=false;$('download').href=master;
    $('download').download='DVA-master-24bit.wav';$('download').hidden=false;
    message.textContent=stats+' · 24-bit WAV';
