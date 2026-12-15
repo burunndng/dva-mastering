@@ -43,3 +43,21 @@ returns the inline report. This lets you test the MCP connection without a
 private audio file. Attached tracks still use the private Work Mode plugin.
 The Vercel prototype has no upload flow or user authentication. Keep the hosted
 endpoint on demo data until both are in place.
+
+## Reference comparison and first mastering pass
+
+```sh
+python3 mastering.py compare premaster.wav reference.wav
+python3 mastering.py master premaster.wav master.wav --gain-db -2 --eq 300 1 -1.5
+```
+
+Compare reports integrated loudness, loudness range and true peak for both
+files, then prints the gain needed to match integrated loudness. It measures
+the full files, so compare tracks or excerpts with similar musical content.
+
+Master applies one optional parametric EQ band (frequency in Hz, Q, gain in
+dB), then output gain. It preserves the sample rate and renders to stereo
+32-bit float WAV. It measures the render and only saves it if it meets the
+true-peak ceiling reported by FFmpeg. The default is -1 dBTP. Use
+`--ceiling-dbtp` to set another ceiling. The ceiling check uses FFmpeg's
+reported 0.1 dB precision. Adjust gain and rerun if the render exceeds it.
