@@ -31,3 +31,15 @@ provides an inline report view. The server operator stages one file with
 `DVA_PREMASTER`. Chat attachments, browser playback and in-chat export are
 outside this build. The standalone commands above remain available for
 audition, waveform and export.
+
+## Vercel
+
+Import this repository into Vercel with the FastAPI framework preset and keep
+the project root at the repository root. The deployment exposes /mcp.
+The Python dependency imageio-ffmpeg supplies FFmpeg on Linux.
+
+The hosted Vercel version measures a five-second synthetic stereo tone and
+returns the inline report. This lets you test the MCP connection without a
+private audio file. Attached tracks still use the private Work Mode plugin.
+The Vercel prototype has no upload flow or user authentication. Keep the hosted
+endpoint on demo data until both are in place.
