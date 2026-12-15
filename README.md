@@ -136,3 +136,11 @@ phase even when the recombined magnitude is flat.
 Saturation uses 4× oversampled tanh with drive and compensating output gain.
 The hard clipper uses a dBFS threshold and 4× oversampling. Limiting and
 true-peak verification remain available after both. Effects are offline.
+
+## Browser studio
+
+Open the server's root URL to load a local stereo file, audition it, adjust a
+bell EQ, compressor, gain and width, then render a 16-bit WAV. Processing runs
+in the browser using Web Audio. The browser chain is separate from the FFmpeg
+CLI and currently offers a smaller set of controls. The export reports sample
+clipping and does not measure LUFS or true peak.
