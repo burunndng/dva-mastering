@@ -21,49 +21,216 @@ canvas{width:100%;height:90px;background:#111715;border-radius:6px;margin-top:14
 <body><main><header><h1>DVA Mastering</h1><span class="sub">Browser studio</span></header>
 <div class="layout">
 <section class="wide"><h2>Premaster</h2><input type="file" id="file" accept="audio/*"><canvas id="wave" width="900" height="120" aria-label="Track waveform"></canvas><audio id="player" controls></audio><output id="status" aria-live="polite">Choose a stereo audio file to begin.</output></section>
-<section><h2>Equalisation</h2><label>Bell frequency (Hz)<input id="frequency" type="number" min="20" max="20000" value="1000"></label><label>Q<input id="q" type="number" min="0.1" max="20" step="0.1" value="1"></label><label>Bell gain (dB)<input id="eq" type="number" min="-24" max="24" step="0.5" value="0"></label></section>
-<section><h2>Dynamics and output</h2><label>Compressor threshold (dBFS)<input id="threshold" type="number" min="-100" max="0" value="-18"></label><label>Ratio<input id="ratio" type="number" min="1" max="20" step="0.1" value="1"></label><label>Output gain (dB)<input id="gain" type="number" min="-24" max="12" step="0.5" value="0"></label><label>Width<input id="width" type="number" min="0" max="2" step="0.1" value="1"></label></section>
-<section class="wide"><h2>Render</h2><div class="row"><button id="render" disabled>Render master</button><button id="original" class="secondary" disabled>Play original</button><button id="master" class="secondary" disabled>Play master</button><a id="download" class="download" hidden download="dva-master.wav">Download WAV</a></div><output id="result" aria-live="polite">Mastering happens on your device.</output></section>
-</div></main><script>
+<section class="wide"><div class="row"><h2>Equaliser</h2><button id="add">+ Band</button><button class="secondary" id="reset">Reset chain</button></div>
+<div id="bands"></div></section>
+<section><h2>Dynamics</h2><div id="dyn"></div></section>
+<section><h2>Stereo & colour</h2><div id="colour"></div></section>
+<section class="wide"><h2>Output</h2><div id="out"></div><div class="row">
+<button id="render" disabled>Render master</button><button class="secondary" id="original" disabled>A · Original</button><button class="secondary" id="master" disabled>B · Master</button>
+<a id="download" class="download" hidden>Download WAV</a></div><output id="result" aria-live="polite"></output></section>
+</div></main>
+<style>
+[hidden]{display:none!important}body{background:linear-gradient(150deg,#162426,#101316 50%)}
+.band{display:grid;grid-template-columns:auto 2fr 1.5fr repeat(3,1fr) auto;gap:9px;align-items:center;border-top:1px solid #34443e}
+input{accent-color:#a0efc0;min-width:0}select{min-width:0}.control{grid-template-columns:1fr 1fr 68px;align-items:center}
+b{font:14px monospace;color:#b4e7bd;text-align:right}h2{margin:0}.row{margin-bottom:15px}
+@media(max-width:700px){.band{grid-template-columns:1fr 2fr 2fr}.control{grid-template-columns:1fr 1fr 54px}}
+</style>
+<script>
 const $=id=>document.getElementById(id);
-let inputBuffer,originalUrl,masterUrl,masterRevision=-1,revision=0;
-const status=$('status'), result=$('result'), player=$('player');
-function invalidate(){revision++;$('master').disabled=true;$('download').hidden=true;result.textContent='Settings changed. Render again to hear the master.'}
-for(const id of ['frequency','q','eq','threshold','ratio','gain','width'])$(id).addEventListener('input',invalidate);
-$('file').addEventListener('change',async()=>{
- revision++; inputBuffer=null; $('render').disabled=true; $('original').disabled=true; $('master').disabled=true; $('download').hidden=true;
- if(originalUrl)URL.revokeObjectURL(originalUrl);if(masterUrl)URL.revokeObjectURL(masterUrl);
- const file=$('file').files[0];if(!file)return;
- try{status.textContent='Reading audio…';const context=new AudioContext();try{inputBuffer=await context.decodeAudioData(await file.arrayBuffer())}finally{await context.close()}
- if(inputBuffer.numberOfChannels!==2){inputBuffer=null;throw Error('Choose a stereo file.')}
- originalUrl=URL.createObjectURL(file);player.src=originalUrl;$('render').disabled=false;$('original').disabled=false;
- status.textContent=file.name+' · '+inputBuffer.sampleRate+' Hz · '+inputBuffer.duration.toFixed(1)+' s';
- const ctx=$('wave').getContext('2d'),data=inputBuffer.getChannelData(0);ctx.clearRect(0,0,900,120);ctx.strokeStyle='#8bc99b';ctx.beginPath();
- for(let x=0;x<900;x++){let peak=0;const from=Math.floor(x*data.length/900),to=Math.floor((x+1)*data.length/900);for(let i=from;i<to;i++)peak=Math.max(peak,Math.abs(data[i]));ctx.moveTo(x,60-peak*55);ctx.lineTo(x,60+peak*55)}ctx.stroke();
- }catch(e){status.textContent='Unable to read audio. '+e.message}
-});
-$('original').onclick=()=>{player.src=originalUrl;player.play().catch(e=>result.textContent=e.message)};
-$('master').onclick=()=>{if(masterRevision===revision){player.src=masterUrl;player.play().catch(e=>result.textContent=e.message)}};
-function wav(buffer){const frames=buffer.length,bytes=new ArrayBuffer(44+frames*4),v=new DataView(bytes);
- function str(p,s){for(let i=0;i<s.length;i++)v.setUint8(p+i,s.charCodeAt(i))}
- str(0,'RIFF');v.setUint32(4,36+frames*4,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,2,true);v.setUint32(24,buffer.sampleRate,true);v.setUint32(28,buffer.sampleRate*4,true);v.setUint16(32,4,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,frames*4,true);
- let clipped=0;const l=buffer.getChannelData(0),r=buffer.getChannelData(1);
- for(let i=0;i<frames;i++)for(let c=0;c<2;c++){const x=c?r[i]:l[i];if(Math.abs(x)>1)clipped++;const y=Math.max(-1,Math.min(1,x));v.setInt16(44+i*4+c*2,Math.round(y*(y<0?32768:32767)),true)}
- return {blob:new Blob([bytes],{type:'audio/wav'}),clipped}}
-$('render').onclick=async()=>{
- const current=revision;try{
- const values=Object.fromEntries(['frequency','q','eq','threshold','ratio','gain','width'].map(id=>[id,Number($(id).value)]));
- const bounds={frequency:[20,Math.min(20000,inputBuffer.sampleRate/2-1)],q:[0.1,20],eq:[-24,24],threshold:[-100,0],ratio:[1,20],gain:[-24,12],width:[0,2]};
- for(const [key,[lo,hi]] of Object.entries(bounds))if(!Number.isFinite(values[key])||values[key]<lo||values[key]>hi)throw Error(key+' must be between '+lo+' and '+hi+'.');
- $('render').disabled=true;result.textContent='Rendering…';
- const ctx=new OfflineAudioContext(2,inputBuffer.length,inputBuffer.sampleRate),src=ctx.createBufferSource(),eq=ctx.createBiquadFilter(),comp=ctx.createDynamicsCompressor(),g=ctx.createGain();
- src.buffer=inputBuffer;eq.type='peaking';eq.frequency.value=values.frequency;eq.Q.value=values.q;eq.gain.value=values.eq;comp.threshold.value=values.threshold;comp.ratio.value=values.ratio;g.gain.value=10**(values.gain/20);
+const player=$('player'), message=$('result');
+let track, original, master, version=0, selection=0, busy=false;
+const db=x=>10**(x/20);
+const val=id=>Number($(id).value);
+function invalidate(){
+ version++;
+ $('download').hidden=true;
+ $('download').removeAttribute('href');
+ $('master').disabled=true;
+ if(master){
+   if(player.src===master){player.pause();player.src=original}
+   URL.revokeObjectURL(master);
+   master=null;
+ }
+ message.textContent=track?'Render to audition these settings.':'';
+}
+function band(type='peaking',hz=1000,gain=0){
+ const row=document.createElement('div');
+ row.className='band';
+ row.innerHTML='<label>On<input type="checkbox" checked></label><label>Filter<select><option value="peaking">Bell</option><option value="lowshelf">Low shelf</option><option value="highshelf">High shelf</option><option value="highpass">High pass</option><option value="lowpass">Low pass</option><option value="notch">Notch</option><option value="bandpass">Band pass</option></select></label><label>Route<select><option>Stereo</option><option>Mid</option><option>Side</option></select></label><label>Hz<input type="number" min="5" max="96000" required></label><label>Q<input type="number" min=".1" max="20" step="any" value="1" required></label><label>dB<input type="number" min="-24" max="24" step="any" required></label><button class="secondary" aria-label="Remove band">×</button>';
+ const [,kind,,frequency,q,amount]=row.querySelectorAll('input,select');
+ kind.value=type;frequency.value=hz;amount.value=gain;
+ function update(){
+   amount.disabled=!['peaking','lowshelf','highshelf'].includes(kind.value);
+   q.disabled=kind.value.endsWith('shelf');
+ }
+ kind.onchange=update;update();
+ row.querySelector('button').onclick=()=>{row.remove();invalidate()};
+ $('bands').append(row);invalidate();
+}
+$('add').onclick=()=>band();
+function controls(area,settings){
+ for(const [id,name,min,max,step,start] of settings){
+   const label=document.createElement('label');
+   label.className='control';
+   label.innerHTML=name+'<input type="range" id="'+id+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+start+'"><b>'+start+'</b>';
+   $(area).append(label);
+   $(id).oninput=()=>label.lastChild.textContent=val(id);
+ }
+}
+controls('dyn',[
+ ['threshold','Threshold · dB',-60,0,1,-18],['ratio','Ratio · 1',1,12,.1,1],['attack','Attack · ms',1,100,1,20],['release','Release · ms',10,600,5,150],
+ ['low','Low ratio · <150 Hz',1,8,.1,1],['mid','Mid ratio',1,8,.1,1],['high','High ratio · >3 kHz',1,8,.1,1]]);
+controls('colour',[
+ ['width','Width · %',0,200,1,100],['drive','Saturation · dB',0,24,.5,0],['mix','Wet · %',0,100,1,50],['clip','Hard clip · dBFS',-18,0,.1,0]]);
+controls('out',[['gain','Gain · dB',-24,18,.1,0],['ceiling','Limiter · dBFS',-12,0,.1,-1]]);
+document.querySelector('main').addEventListener('input',e=>{if(e.target.id!=='file')invalidate()});
+$('reset').onclick=()=>{
+ for(const slider of document.querySelectorAll('[type=range]')){slider.value=slider.defaultValue;slider.oninput()}
+ $('bands').replaceChildren();band('lowshelf',90);band();band('highshelf',8500);
+};
+$('reset').click();
+function wavRate(bytes){
+ const view=new DataView(bytes);
+ if(view.byteLength<44||view.getUint32(0)!==0x52494646||view.getUint32(8)!==0x57415645)return null;
+ for(let pos=12;pos+16<=view.byteLength;){
+   if(view.getUint32(pos)===0x666d7420)return view.getUint32(pos+12,true);
+   const size=view.getUint32(pos+4,true);pos+=8+size+(size%2);
+ }
+}
+$('file').onchange=async()=>{
+ const token=++selection,file=$('file').files[0];
+ track=null;invalidate();player.pause();player.removeAttribute('src');player.load();
+ if(original)URL.revokeObjectURL(original);
+ $('original').disabled=$('render').disabled=true;
+ const pen=$('wave').getContext('2d');pen.clearRect(0,0,900,120);
+ if(!file)return;
+ $('status').textContent='Decoding…';
+ try{
+   const bytes=await file.arrayBuffer();
+   const rate=wavRate(bytes);
+   const decoded=await new OfflineAudioContext(2,1,rate||48000).decodeAudioData(bytes);
+   if(token!==selection)return;
+   if(decoded.numberOfChannels!==2)throw Error('Choose stereo audio.');
+   track=decoded;original=URL.createObjectURL(file);player.src=original;
+   $('original').disabled=false;$('render').disabled=busy;
+   $('status').textContent=file.name+' · '+track.sampleRate+' Hz working rate · '+track.duration.toFixed(1)+' s';
+   for(let ch=0;ch<2;ch++){
+     const data=track.getChannelData(ch);pen.fillStyle=ch?'#65afc2':'#a1e2b7';
+     for(let x=0;x<900;x++){
+       let peak=0;
+       for(let i=Math.floor(x*data.length/900);i<(x+1)*data.length/900;i++)peak=Math.max(peak,Math.abs(data[i]));
+       pen.fillRect(x,30+ch*60-peak*28,1,Math.max(1,peak*56));
+     }
+   }
+ }catch(e){if(token===selection)$('status').textContent='Decode failed. '+e.message}
+};
+function listen(url){
+ const time=player.currentTime;
+ player.src=url;player.currentTime=time;player.play().catch(e=>message.textContent=e.message);
+}
+$('original').onclick=()=>listen(original);
+$('master').onclick=()=>listen(master);
+function matrix(ctx,input,decode){
  const split=ctx.createChannelSplitter(2),merge=ctx.createChannelMerger(2);
- src.connect(eq).connect(comp).connect(g).connect(split);
- [[0,0,(1+values.width)/2],[1,0,(1-values.width)/2],[0,1,(1-values.width)/2],[1,1,(1+values.width)/2]].forEach(([from,to,level])=>{const node=ctx.createGain();node.gain.value=level;split.connect(node,from);node.connect(merge,0,to)});
- merge.connect(ctx.destination);src.start();const rendered=await ctx.startRendering();if(current!==revision)throw Error('Settings changed during rendering. Render again.');
- const data=wav(rendered);if(masterUrl)URL.revokeObjectURL(masterUrl);masterUrl=URL.createObjectURL(data.blob);masterRevision=current;$('master').disabled=false;$('download').href=masterUrl;$('download').hidden=false;
- result.textContent=data.clipped?'Rendered. '+data.clipped+' samples clipped during 16-bit export. Reduce output gain and render again.':'Rendered to 16-bit stereo WAV at the source sample rate.';
- }catch(e){result.textContent='Render failed. '+e.message}finally{$('render').disabled=!inputBuffer}
+ input.connect(split);
+ for(let i=0;i<2;i++)for(let j=0;j<2;j++){
+   const g=ctx.createGain();g.gain.value=(decode?1:.5)*(i&&j?-1:1);
+   split.connect(g,i);g.connect(merge,0,j);
+ }
+ return merge;
+}
+function equalize(buffer){
+ const ctx=new OfflineAudioContext(2,buffer.length,buffer.sampleRate);
+ const src=ctx.createBufferSource();src.buffer=buffer;
+ let tail=src;
+ for(const row of document.querySelectorAll('.band')){
+   const [on,type,route,f,q,g]=row.querySelectorAll('input,select');
+   if(!on.checked)continue;
+   if([f,q,g].some(n=>!n.disabled&&!n.checkValidity())||+f.value>=buffer.sampleRate/2)throw Error('Check EQ values and frequency limits.');
+   const filter=ctx.createBiquadFilter();filter.type=type.value;filter.frequency.value=+f.value;
+   filter.Q.value=['highpass','lowpass'].includes(type.value)?20*Math.log10(+q.value):+q.value;
+   filter.gain.value=+g.value;
+   if(route.value==='Stereo'){tail=tail.connect(filter);continue}
+   const split=ctx.createChannelSplitter(2),merge=ctx.createChannelMerger(2);
+   matrix(ctx,tail,false).connect(split);
+   const ch=route.value==='Mid'?0:1;
+   split.connect(filter,ch);filter.connect(merge,0,ch);split.connect(merge,1-ch,1-ch);
+   tail=matrix(ctx,merge,true);
+ }
+ tail.connect(ctx.destination);src.start();return ctx.startRendering();
+}
+function processAudio(buffer){
+ const rate=buffer.sampleRate,L=buffer.getChannelData(0),R=buffer.getChannelData(1);
+ const attack=Math.exp(-1000/(rate*val('attack'))),release=Math.exp(-1000/(rate*val('release')));
+ const threshold=db(val('threshold')),width=val('width')/100,gain=db(val('gain'));
+ const drive=db(val('drive')),mix=val('mix')/100,clip=db(val('clip')),ceiling=db(val('ceiling'));
+ const ratios=['low','mid','high','ratio'].map(val);
+ const multi=ratios.slice(0,3).some(x=>x>1);
+ const envelope=[0,0,0,0];
+ function compression(i,peak){
+   if(ratios[i]===1)return 1;
+   const a=peak>envelope[i]?attack:release;
+   envelope[i]=a*envelope[i]+(1-a)*peak;
+   return envelope[i]>threshold?(threshold/envelope[i])**(1-1/ratios[i]):1;
+ }
+ const lowAlpha=1-Math.exp(-2*Math.PI*150/rate),highAlpha=1-Math.exp(-2*Math.PI*3000/rate);
+ let lowL=0,lowR=0,lpL=0,lpR=0,limited=0,clipped=0,limitGain=1,peakOut=0;
+ function colour(x){
+   if(drive>1)x+=mix*(Math.tanh(x*drive)/drive-x);
+   if(clip<1&&Math.abs(x)>clip){clipped++;return Math.sign(x)*clip}
+   return x;
+ }
+ for(let i=0;i<L.length;i++){
+   const m=(L[i]+R[i])/2,s=(L[i]-R[i])*width/2;
+   let l=m+s,r=m-s;
+   if(multi){
+     lowL+=lowAlpha*(l-lowL);lowR+=lowAlpha*(r-lowR);
+     lpL+=highAlpha*(l-lpL);lpR+=highAlpha*(r-lpR);
+     const lo=compression(0,Math.max(Math.abs(lowL),Math.abs(lowR)));
+     const mid=compression(1,Math.max(Math.abs(lpL-lowL),Math.abs(lpR-lowR)));
+     const hi=compression(2,Math.max(Math.abs(l-lpL),Math.abs(r-lpR)));
+     l=lowL*lo+(lpL-lowL)*mid+(l-lpL)*hi;
+     r=lowR*lo+(lpR-lowR)*mid+(r-lpR)*hi;
+   }
+   const scale=gain*compression(3,Math.max(Math.abs(l),Math.abs(r)));
+   l=colour(l*scale);r=colour(r*scale);
+   const peak=Math.max(Math.abs(l),Math.abs(r));
+   if(!Number.isFinite(peak))throw Error('Invalid audio samples.');
+   limitGain=Math.min(1-release*(1-limitGain),ceiling/Math.max(peak,1e-12));
+   if(limitGain<.9999)limited++;
+   L[i]=l*limitGain;R[i]=r*limitGain;peakOut=Math.max(peakOut,peak*limitGain);
+ }
+ return 'Sample peak '+(20*Math.log10(peakOut)).toFixed(2)+' dBFS · '+clipped+' clipped samples · '+(100*limited/L.length).toFixed(1)+'% limited frames';
+}
+function encode(buffer){
+ const n=buffer.length,v=new DataView(new ArrayBuffer(44+n*6));
+ function tag(pos,s){for(let i=0;i<s.length;i++)v.setUint8(pos+i,s.charCodeAt(i))}
+ tag(0,'RIFF');tag(8,'WAVE');tag(12,'fmt ');tag(36,'data');
+ for(const [pos,value] of [[4,36+n*6],[16,16],[24,buffer.sampleRate],[28,buffer.sampleRate*6],[40,n*6]])v.setUint32(pos,value,true);
+ for(const [pos,value] of [[20,1],[22,2],[32,6],[34,24]])v.setUint16(pos,value,true);
+ for(let ch=0;ch<2;ch++){
+   const samples=buffer.getChannelData(ch);
+   for(let i=0;i<n;i++){
+     const x=Math.round(samples[i]*8388607),pos=44+i*6+ch*3;
+     v.setUint16(pos,x,true);v.setUint8(pos+2,x>>16);
+   }
+ }
+ return new Blob([v.buffer],{type:'audio/wav'});
+}
+$('render').onclick=async()=>{
+ const current=version;busy=true;$('render').disabled=true;
+ message.textContent='Rendering…';
+ try{
+   const audio=await equalize(track);
+   if(current!==version)return;
+   const stats=processAudio(audio);
+   if(master)URL.revokeObjectURL(master);
+   master=URL.createObjectURL(encode(audio));
+   $('master').disabled=false;$('download').href=master;
+   $('download').download='DVA-master-24bit.wav';$('download').hidden=false;
+   message.textContent=stats+' · 24-bit WAV';
+ }catch(e){if(current===version)message.textContent=e.message}
+ finally{busy=false;$('render').disabled=!track}
 };
 </script></body></html>
