@@ -55,8 +55,7 @@ Compare reports integrated loudness, loudness range and true peak for both
 files, then prints the gain needed to match integrated loudness. It measures
 the full files, so compare tracks or excerpts with similar musical content.
 
-Master applies one optional parametric EQ band (frequency in Hz, Q, gain in
-dB), then output gain. It preserves the sample rate and renders to stereo
+Master supports a parametric EQ bank, followed by optional dynamics and output gain. It preserves the sample rate and renders to stereo
 32-bit float WAV. It measures the render and only saves it if it meets the
 true-peak ceiling reported by FFmpeg. The default is -1 dBTP. Use
 `--ceiling-dbtp` to set another ceiling. The ceiling check uses FFmpeg's
@@ -79,3 +78,19 @@ release in milliseconds. The order is EQ, linked stereo RMS compression,
 output gain, then optional lookahead limiting at four times the source
 sample rate. The limiter leaves 0.3 dB of margin before downsampling. The
 final WAV still has to pass the measured true-peak ceiling.
+
+## Parametric EQ bank
+
+```sh
+python3 mastering.py master premaster.wav master.wav \
+  --band high-pass 25 0.707 12 \
+  --band low-shelf 90 0.707 1 \
+  --band bell 320 1.4 -2 \
+  --band high-shelf 8500 0.707 0.8
+```
+
+Repeat `--band TYPE HZ Q DB_OR_SLOPE` to build the chain in order. Bell and
+shelf bands take gain in dB. High-pass and low-pass bands take a slope of
+6 or 12 dB per octave. Use `--bypass-band 3` to omit the third band from
+a render. Repeat the flag to bypass more bands. Existing `--eq HZ Q DB`
+options still work and add bell bands before the typed bands.
