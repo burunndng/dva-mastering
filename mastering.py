@@ -1,11 +1,13 @@
 """DVA Mastering foundation, using FFmpeg and FFplay."""
 import argparse
+import array
 import json
 import math
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 
@@ -166,9 +168,58 @@ def mid_side_graph(stereo, mid, side):
     return ";".join(nodes)
 
 
-def render_master(source, output, gain, filters, ceiling, sample_rate, compressor, limiter, mid, side):
+def correlation(source):
+    process = subprocess.Popen(
+        ["ffmpeg", "-nostdin", "-v", "error", "-i", str(source), "-map", "0:a:0",
+         "-acodec", "pcm_f32le", "-f", "f32le", "-"],
+        stdout=subprocess.PIPE,
+    )
+    left_energy = right_energy = cross = 0.0
+    remainder = b""
+    while chunk := process.stdout.read(65536):
+        data = remainder + chunk
+        remainder = data[len(data) // 8 * 8:]
+        samples = array.array("f")
+        samples.frombytes(data[:len(data) // 8 * 8])
+        if sys.byteorder != "little":
+            samples.byteswap()
+        for left, right in zip(samples[0::2], samples[1::2]):
+            left_energy += left * left
+            right_energy += right * right
+            cross += left * right
+    if process.wait():
+        raise ValueError("Could not decode audio for correlation.")
+    if not left_energy or not right_energy:
+        return None
+    return cross / math.sqrt(left_energy * right_energy)
+
+
+def multiband_graph(crossover, controls, sample_rate):
+    low, high = crossover
+    if not 20 <= low < high < sample_rate / 2:
+        raise ValueError("Crossover frequencies must ascend from 20 Hz and stay below Nyquist.")
+    nodes = [f"acrossover=split={low} {high}:order=4th:precision=double[low][mid][high]"]
+    for name, settings in zip(("low", "mid", "high"), controls):
+        if settings:
+            threshold, ratio, attack, release = settings
+            if not (-60 <= threshold <= 0 and 1 <= ratio <= 20
+                    and 0.01 <= attack <= 2000 and 0.01 <= release <= 9000):
+                raise ValueError(f"Invalid {name} multiband compressor settings.")
+            effect = (f"acompressor=threshold={10 ** (threshold / 20)}:ratio={ratio}:"
+                      f"attack={attack}:release={release}:link=maximum:detection=rms")
+        else:
+            effect = "anull"
+        nodes.append(f"[{name}]{effect}[{name}_done]")
+    nodes.append("[low_done][mid_done][high_done]amix=inputs=3:normalize=0:duration=longest")
+    return ";".join(nodes)
+
+
+def render_master(source, output, gain, filters, ceiling, sample_rate, compressor, limiter, mid, side, width, crossover, multiband, saturation, clip):
     stereo = filters
     filters = []
+    if width != 1:
+        filters.append(f"pan=stereo|c0={0.5 * (1 + width)}*c0+{0.5 * (1 - width)}*c1|"
+                       f"c1={0.5 * (1 - width)}*c0+{0.5 * (1 + width)}*c1")
     if compressor:
         threshold, ratio, attack, release = compressor
         if not (-60 <= threshold <= 0 and 1 <= ratio <= 20
@@ -178,6 +229,16 @@ def render_master(source, output, gain, filters, ceiling, sample_rate, compresso
         filters.append(f"acompressor=threshold={10 ** (threshold / 20)}:ratio={ratio}:"
                        f"attack={attack}:release={release}:link=maximum:detection=rms:makeup=1")
     filters.append(f"volume={gain}dB:precision=double")
+    if saturation is not None:
+        if not 0 <= saturation <= 24:
+            raise ValueError("Saturation drive must be between 0 and 24 dB.")
+        filters.extend([f"volume={saturation}dB:precision=double",
+                        "asoftclip=type=tanh:oversample=4",
+                        f"volume={-saturation}dB:precision=double"])
+    if clip is not None:
+        if not -24 <= clip <= 0:
+            raise ValueError("Clip threshold must be between -24 and 0 dBFS.")
+        filters.append(f"asoftclip=type=hard:threshold={10 ** (clip / 20)}:oversample=4")
     if limiter:
         limit = 10 ** ((ceiling - 0.3) / 20)
         filters.extend([f"aresample={4 * sample_rate}",
@@ -185,13 +246,18 @@ def render_master(source, output, gain, filters, ceiling, sample_rate, compresso
                         f"aresample={sample_rate}"])
     with TemporaryDirectory(prefix=".dva-", dir=output.parent) as directory:
         staged = Path(directory) / "master.wav"
-        command = ffmpeg_input(source)
+        command = ffmpeg_input(source)[:-2]
         if mid or side:
-            graph = mid_side_graph(stereo, mid, side) + "," + ",".join(filters) + "[out]"
-            routing = ["-filter_complex", graph, "-map", "[out]"]
-            command = command[:-2]
+            graph = mid_side_graph(stereo, mid, side) + "[eq]"
         else:
-            routing = ["-af", ",".join(stereo + filters)]
+            graph = "[0:a:0]" + ",".join(stereo or ["anull"]) + "[eq]"
+        if crossover:
+            graph += ";[eq]" + multiband_graph(crossover, multiband, sample_rate) + "[bands]"
+            input_label = "bands"
+        else:
+            input_label = "eq"
+        graph += f";[{input_label}]" + ",".join(filters) + "[out]"
+        routing = ["-filter_complex", graph, "-map", "[out]"]
         run(*command, "-loglevel", "error", *routing,
             "-map_metadata", "-1", "-c:a", "pcm_f32le", str(staged))
         report = measure(staged)
@@ -204,7 +270,7 @@ def render_master(source, output, gain, filters, ceiling, sample_rate, compresso
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["analyze", "play", "waveform", "export", "compare", "ab", "master"])
+    parser.add_argument("action", choices=["analyze", "play", "waveform", "export", "compare", "ab", "master", "correlation", "mono"])
     parser.add_argument("source", type=Path)
     parser.add_argument("output", nargs="?", type=Path)
     parser.add_argument("--gain-db", type=float, default=0.0)
@@ -228,6 +294,13 @@ def main():
     parser.add_argument("--compress", nargs=4, type=float,
                         metavar=("THRESHOLD_DBFS", "RATIO", "ATTACK_MS", "RELEASE_MS"))
     parser.add_argument("--limit", action="store_true")
+    parser.add_argument("--saturate-db", type=float)
+    parser.add_argument("--clip-dbt", type=float, help="Clip threshold in dBFS.")
+    parser.add_argument("--width", type=float, default=1.0)
+    parser.add_argument("--crossover", nargs=2, type=float, metavar=("LOW_HZ", "HIGH_HZ"))
+    for band in ("low", "mid", "high"):
+        parser.add_argument(f"--{band}-compress", nargs=4, type=float,
+                            metavar=("THRESHOLD_DBFS", "RATIO", "ATTACK_MS", "RELEASE_MS"))
     args = parser.parse_args()
     if args.action != "master" and (args.eq or args.band or args.bypass_band or args.mid_band
                                     or args.side_band or args.dynamic or args.mid_dynamic or args.side_dynamic):
@@ -244,6 +317,15 @@ def main():
         else:
             audition(source_path, reference, args.start_a, args.start_b,
                      args.seconds, args.save_audition)
+        return
+    if args.action == "correlation":
+        value = correlation(source_path)
+        print(f"Stereo correlation: {value:+.4f}" if value is not None else
+              "Stereo correlation undefined: one or both channels are silent.")
+        return
+    if args.action == "mono":
+        run("ffplay", "-autoexit", "-showmode", "1", "-af",
+            "pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1", source)
         return
     if args.action == "play":
         run("ffplay", "-autoexit", "-showmode", "1", source)
@@ -270,8 +352,14 @@ def main():
         filters.extend(dynamic_filters(args.dynamic, sample_rate))
         mid = eq_filters(args.mid_band, set(), sample_rate) + dynamic_filters(args.mid_dynamic, sample_rate)
         side = eq_filters(args.side_band, set(), sample_rate) + dynamic_filters(args.side_dynamic, sample_rate)
+        if not math.isfinite(args.width) or not 0 <= args.width <= 2:
+            parser.error("Width must be between 0 and 2.")
+        multiband = (args.low_compress, args.mid_compress, args.high_compress)
+        if any(multiband) and not args.crossover:
+            parser.error("Multiband compression requires --crossover.")
         render_master(source_path, target, args.gain_db, filters, args.ceiling_dbtp,
-                      sample_rate, args.compress, args.limit, mid, side)
+                      sample_rate, args.compress, args.limit, mid, side, args.width,
+                      args.crossover, multiband, args.saturate_db, args.clip_dbt)
         return
     if args.action == "waveform":
         if args.output.suffix.lower() != ".png":
