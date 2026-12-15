@@ -229,16 +229,20 @@ def render_master(source, output, gain, filters, ceiling, sample_rate, compresso
         filters.append(f"acompressor=threshold={10 ** (threshold / 20)}:ratio={ratio}:"
                        f"attack={attack}:release={release}:link=maximum:detection=rms:makeup=1")
     filters.append(f"volume={gain}dB:precision=double")
+    if saturation is not None or clip is not None:
+        filters.append(f"aresample={4 * sample_rate}")
     if saturation is not None:
         if not 0 <= saturation <= 24:
             raise ValueError("Saturation drive must be between 0 and 24 dB.")
         filters.extend([f"volume={saturation}dB:precision=double",
-                        "asoftclip=type=tanh:oversample=4",
+                        "asoftclip=type=tanh",
                         f"volume={-saturation}dB:precision=double"])
     if clip is not None:
         if not -24 <= clip <= 0:
             raise ValueError("Clip threshold must be between -24 and 0 dBFS.")
-        filters.append(f"asoftclip=type=hard:threshold={10 ** (clip / 20)}:oversample=4")
+        filters.append(f"asoftclip=type=hard:threshold={10 ** (clip / 20)}")
+    if saturation is not None or clip is not None:
+        filters.append(f"aresample={sample_rate}")
     if limiter:
         limit = 10 ** ((ceiling - 0.3) / 20)
         filters.extend([f"aresample={4 * sample_rate}",
@@ -262,8 +266,8 @@ def render_master(source, output, gain, filters, ceiling, sample_rate, compresso
             "-map_metadata", "-1", "-c:a", "pcm_f32le", str(staged))
         report = measure(staged)
         peak = metric(report, "Peak", "dBFS")
-        if peak > ceiling:
-            raise ValueError(f"Rendered true peak is {peak:.1f} dBTP, above the {ceiling:.1f} dBTP ceiling.")
+        if peak + 0.05 > ceiling:
+            raise ValueError(f"Rendered true peak is {peak:.1f} dBTP, too close to or above the {ceiling:.1f} dBTP ceiling at meter precision.")
         os.link(staged, output)
     print(f"Saved {output}\n{report}")
 
@@ -302,6 +306,11 @@ def main():
         parser.add_argument(f"--{band}-compress", nargs=4, type=float,
                             metavar=("THRESHOLD_DBFS", "RATIO", "ATTACK_MS", "RELEASE_MS"))
     args = parser.parse_args()
+    if args.action != "master" and (args.compress or args.limit or args.gain_db != 0
+            or args.saturate_db is not None or args.clip_dbt is not None or args.width != 1
+            or args.crossover or args.low_compress or args.mid_compress or args.high_compress
+            or args.ceiling_dbtp != -1):
+        parser.error("Processing controls require the master action.")
     if args.action != "master" and (args.eq or args.band or args.bypass_band or args.mid_band
                                     or args.side_band or args.dynamic or args.mid_dynamic or args.side_dynamic):
         parser.error("EQ settings apply to the master action.")
