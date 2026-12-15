@@ -139,8 +139,14 @@ true-peak verification remain available after both. Effects are offline.
 
 ## Browser studio
 
-Open the server's root URL to load a local stereo file, audition it, adjust a
-bell EQ, compressor, gain and width, then render a 16-bit WAV. Processing runs
-in the browser using Web Audio. The browser chain is separate from the FFmpeg
-CLI and currently offers a smaller set of controls. The export reports sample
-clipping and does not measure LUFS or true peak.
+Open the root page or index.html in a Web Audio browser. The studio processes
+audio locally. Add, bypass or remove EQ bands and select stereo, mid or side.
+Use the linked compressor and three band ratios with shared timing and threshold.
+The browser uses first-order complementary splits at 150 Hz and 3 kHz.
+Width, gain, saturation, clipping and sample-peak limiting follow the EQ.
+Clip at 0 and saturation drive at 0 bypass those stages.
+
+Render to audition or download a 24-bit PCM WAV. The decoder uses the rate from
+RIFF WAV headers and defaults to 48 kHz for other formats. Browser effects use
+native-rate processing and sample peaks. Use the CLI for oversampling, dynamic
+EQ, LUFS and true-peak checks.
