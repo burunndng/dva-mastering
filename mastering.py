@@ -99,13 +99,42 @@ def audition(source, reference, start_a, start_b, seconds, save):
             run("ffplay", "-loop", "0", "-showmode", "1", str(preview))
 
 
-def render_master(source, output, gain, eq, ceiling, sample_rate, compressor, limiter):
+EQ_FILTERS = {
+    "bell": "equalizer",
+    "low-shelf": "lowshelf",
+    "high-shelf": "highshelf",
+    "high-pass": "highpass",
+    "low-pass": "lowpass",
+}
+
+
+def eq_filters(bands, bypass, sample_rate):
+    if any(index < 1 or index > len(bands) for index in bypass):
+        raise ValueError("Each bypass index must identify an existing EQ band, starting at 1.")
     filters = []
-    if eq:
-        freq, q, boost = eq
-        if not (0 < freq < sample_rate / 2 and 0.1 <= q <= 20 and -24 <= boost <= 24):
-            raise ValueError("EQ requires a frequency below Nyquist, Q from 0.1 to 20, and ±24 dB gain.")
-        filters.append(f"equalizer=f={freq}:t=q:w={q}:g={boost}:r=f64")
+    for index, (kind, frequency, q, amount) in enumerate(bands, 1):
+        if kind not in EQ_FILTERS:
+            raise ValueError(f"Band {index}: choose {', '.join(EQ_FILTERS)}.")
+        try:
+            frequency, q, amount = map(float, (frequency, q, amount))
+        except ValueError:
+            raise ValueError(f"Band {index}: frequency, Q, and gain or slope must be numeric.") from None
+        if not (0 < frequency < sample_rate / 2 and 0.1 <= q <= 20):
+            raise ValueError(f"Band {index}: use frequency below Nyquist and Q from 0.1 to 20.")
+        if kind in {"high-pass", "low-pass"}:
+            if amount not in {6, 12}:
+                raise ValueError(f"Band {index}: use a cut slope of 6 or 12 dB/octave.")
+            extra = f"p={int(amount / 6)}"
+        else:
+            if not -24 <= amount <= 24:
+                raise ValueError(f"Band {index}: use gain within ±24 dB.")
+            extra = f"g={amount}"
+        if index not in bypass:
+            filters.append(f"{EQ_FILTERS[kind]}=f={frequency}:t=q:w={q}:{extra}:r=f64")
+    return filters
+
+
+def render_master(source, output, gain, filters, ceiling, sample_rate, compressor, limiter):
     if compressor:
         threshold, ratio, attack, release = compressor
         if not (-60 <= threshold <= 0 and 1 <= ratio <= 20
@@ -138,7 +167,12 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("output", nargs="?", type=Path)
     parser.add_argument("--gain-db", type=float, default=0.0)
-    parser.add_argument("--eq", nargs=3, type=float, metavar=("HZ", "Q", "DB"))
+    parser.add_argument("--eq", action="append", nargs=3, type=float, metavar=("HZ", "Q", "DB"),
+                        help="Add a bell band before any --band entries.")
+    parser.add_argument("--band", action="append", nargs=4, metavar=("TYPE", "HZ", "Q", "DB_OR_SLOPE"),
+                        help="Add an EQ band. TYPE is bell, low-shelf, high-shelf, high-pass, or low-pass.")
+    parser.add_argument("--bypass-band", action="append", type=int,
+                        help="Bypass one EQ band by its 1-based index. Repeat as needed.")
     parser.add_argument("--ceiling-dbtp", type=float, default=-1.0)
     parser.add_argument("--start-a", type=float, default=0.0)
     parser.add_argument("--start-b", type=float, default=0.0)
@@ -148,6 +182,8 @@ def main():
                         metavar=("THRESHOLD_DBFS", "RATIO", "ATTACK_MS", "RELEASE_MS"))
     parser.add_argument("--limit", action="store_true")
     args = parser.parse_args()
+    if args.action != "master" and (args.eq or args.band or args.bypass_band):
+        parser.error("EQ settings apply to the master action.")
     source_path = args.source.resolve()
     source = str(source_path)
     stream = stereo_stream(source_path)
@@ -180,8 +216,11 @@ def main():
         target = Path(output)
         if target.exists():
             raise ValueError("Choose an unused output path.")
-        render_master(source_path, target, args.gain_db, args.eq, args.ceiling_dbtp,
-                      int(stream["sample_rate"]), args.compress, args.limit)
+        sample_rate = int(stream["sample_rate"])
+        bands = [("bell", *band) for band in (args.eq or [])] + (args.band or [])
+        filters = eq_filters(bands, set(args.bypass_band or []), sample_rate)
+        render_master(source_path, target, args.gain_db, filters, args.ceiling_dbtp,
+                      sample_rate, args.compress, args.limit)
         return
     if args.action == "waveform":
         if args.output.suffix.lower() != ".png":
