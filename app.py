@@ -1,10 +1,9 @@
-"""ChatGPT MCP app for a premaster staged by the server operator."""
+"""ChatGPT MCP app with a synthetic-audio demonstration."""
 from contextlib import asynccontextmanager
 import os
 import shutil
 from pathlib import Path
 import subprocess
-import sys
 
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
@@ -26,20 +25,8 @@ def report_view() -> str:
 @mcp.tool(meta={"ui": {"resourceUri": VIEW}},
           annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 def analyze_premaster() -> dict[str, str]:
-    """Measure the staged stereo premaster or run the synthetic stereo demo."""
-    configured = os.environ.get("DVA_PREMASTER")
-    if not configured and os.getenv("VERCEL") == "1":
-        return analyze_demo()
-    if not configured or not Path(configured).is_file():
-        raise ValueError("No premaster is staged on the mastering server.")
-    try:
-        result = subprocess.run(
-            [sys.executable, str(ROOT / "mastering.py"), "analyze", configured],
-            capture_output=True, text=True, timeout=90, check=True,
-        )
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        raise ValueError("Analysis failed. Check that the staged file is stereo and readable.") from None
-    return {"report": result.stdout.split("[out#", 1)[0].strip()}
+    """Analyze a synthetic demo; the unauthenticated endpoint never reads private files."""
+    return analyze_demo()
 
 
 def analyze_demo() -> dict[str, str]:

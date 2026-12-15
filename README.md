@@ -20,15 +20,15 @@ milestones.
 ## ChatGPT app
 
 Install the server dependency with `python3 -m pip install -r requirements.txt`.
-Run `DVA_PREMASTER=/absolute/path/to/premaster.wav python3 app.py`. The server
+Run `python3 app.py`. The server
 exposes Streamable HTTP at `/mcp` on port 8000. To connect from ChatGPT, use an
 access-controlled HTTPS deployment and register its MCP endpoint through
 developer mode. This prototype has no application-level authentication. Keep
 the bare server private.
 
-Ask ChatGPT to analyze your premaster. The tool reports measurements and
-provides an inline report view. The server operator stages one file with
-`DVA_PREMASTER`. Chat attachments, browser playback and in-chat export are
+The MCP tool currently reports measurements for a synthetic tone and provides
+an inline report view. It does not read staged private files. Chat attachments,
+browser playback and in-chat export through the MCP tool are
 outside this build. The standalone commands above remain available for
 audition, waveform and export.
 
