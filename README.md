@@ -61,3 +61,21 @@ dB), then output gain. It preserves the sample rate and renders to stereo
 true-peak ceiling reported by FFmpeg. The default is -1 dBTP. Use
 `--ceiling-dbtp` to set another ceiling. The ceiling check uses FFmpeg's
 reported 0.1 dB precision. Adjust gain and rerun if the render exceeds it.
+
+## Audition and dynamics
+
+```sh
+python3 mastering.py ab premaster.wav reference.wav --start-a 35 --start-b 42 --seconds 12
+python3 mastering.py master premaster.wav master.wav --compress -18 1.5 20 150 --gain-db 2 --limit
+```
+
+A/B measures the selected excerpts and attenuates them to a shared listening
+level. Playback loops A then B in FFplay. Use Q to quit. Choose start times
+that put comparable sections side by side. Pass `--save-audition comparison.wav`
+to write the sequence instead of opening FFplay.
+
+Compression takes threshold in dBFS, ratio, attack in milliseconds, and
+release in milliseconds. The order is EQ, linked stereo RMS compression,
+output gain, then optional lookahead limiting at four times the source
+sample rate. The limiter leaves 0.3 dB of margin before downsampling. The
+final WAV still has to pass the measured true-peak ceiling.
