@@ -141,6 +141,11 @@ true-peak verification remain available after both. Effects are offline.
 
 Open the root page or index.html in a Web Audio browser. The studio processes
 audio locally. Add, bypass or remove EQ bands and select stereo, mid or side.
+Bell bands can optionally apply a dynamic cut, detected from a band-pass of the
+original audio, with per-band threshold, ratio, range, attack and release. This
+is an offline feed-forward prototype: it does not detect audio after preceding
+processors or display gain reduction, and has not been validated in a browser
+or benchmarked on full-length tracks.
 Use the linked compressor and three band ratios with shared timing and threshold.
 The browser uses first-order complementary splits at 150 Hz and 3 kHz.
 Width, gain, saturation, clipping and sample-peak limiting follow the EQ.

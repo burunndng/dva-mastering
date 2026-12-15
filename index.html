@@ -24,6 +24,7 @@ canvas{width:100%;height:90px;background:#111715;border-radius:6px;margin-top:14
 <section class="wide"><div class="row"><h2>Equaliser</h2><button id="add">+ Band</button><button class="secondary" id="reset">Reset chain</button></div>
 <div id="bands"></div></section>
 <section><h2>Dynamics</h2><div id="dyn"></div></section>
+<section><h2>Dynamic EQ</h2><p class="sub">Enable dynamic cut on a bell band to reveal its detector controls. Detection uses the original signal and follows the band’s stereo, mid or side route.</p></section>
 <section><h2>Stereo & colour</h2><div id="colour"></div></section>
 <section class="wide"><h2>Output</h2><div id="out"></div><div class="row">
 <button id="render" disabled>Render master</button><button class="secondary" id="original" disabled>A · Original</button><button class="secondary" id="master" disabled>B · Master</button>
@@ -32,6 +33,7 @@ canvas{width:100%;height:90px;background:#111715;border-radius:6px;margin-top:14
 <style>
 [hidden]{display:none!important}body{background:linear-gradient(150deg,#162426,#101316 50%)}
 .band{display:grid;grid-template-columns:auto 2fr 1.5fr repeat(3,1fr) auto;gap:9px;align-items:center;border-top:1px solid #34443e}
+.dynamic-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px}
 input{accent-color:#a0efc0;min-width:0}select{min-width:0}.control{grid-template-columns:1fr 1fr 68px;align-items:center}
 b{font:14px monospace;color:#b4e7bd;text-align:right}h2{margin:0}.row{margin-bottom:15px}
 @media(max-width:700px){.band{grid-template-columns:1fr 2fr 2fr}.control{grid-template-columns:1fr 1fr 54px}}
@@ -57,14 +59,19 @@ function invalidate(){
 function band(type='peaking',hz=1000,gain=0){
  const row=document.createElement('div');
  row.className='band';
- row.innerHTML='<label>On<input type="checkbox" checked></label><label>Filter<select><option value="peaking">Bell</option><option value="lowshelf">Low shelf</option><option value="highshelf">High shelf</option><option value="highpass">High pass</option><option value="lowpass">Low pass</option><option value="notch">Notch</option><option value="bandpass">Band pass</option></select></label><label>Route<select><option>Stereo</option><option>Mid</option><option>Side</option></select></label><label>Hz<input type="number" min="5" max="96000" required></label><label>Q<input type="number" min=".1" max="20" step="any" value="1" required></label><label>dB<input type="number" min="-24" max="24" step="any" required></label><button class="secondary" aria-label="Remove band">×</button>';
+ row.innerHTML='<label>On<input type="checkbox" checked></label><label>Filter<select><option value="peaking">Bell</option><option value="lowshelf">Low shelf</option><option value="highshelf">High shelf</option><option value="highpass">High pass</option><option value="lowpass">Low pass</option><option value="notch">Notch</option><option value="bandpass">Band pass</option></select></label><label>Route<select><option>Stereo</option><option>Mid</option><option>Side</option></select></label><label>Hz<input type="number" min="5" max="96000" required></label><label>Q<input type="number" min=".1" max="20" step="any" value="1" required></label><label>dB<input type="number" min="-24" max="24" step="any" required></label><button class="secondary" aria-label="Remove band">×</button><label>Dynamic cut<input class="dynamic" type="checkbox"></label>';
  const [,kind,,frequency,q,amount]=row.querySelectorAll('input,select');
+ const dynamic=row.querySelector('.dynamic');
+ const settings=document.createElement('div');settings.className='dynamic-settings';settings.style.gridColumn='1 / -1';
+ settings.innerHTML='<div class="dynamic-grid"><label>Threshold · dBFS<input class="dyn-threshold" type="number" min="-90" max="0" step="1" value="-24"></label><label>Ratio<input class="dyn-ratio" type="number" min="1" max="20" step="0.1" value="2"></label><label>Maximum cut · dB<input class="dyn-range" type="number" min="0" max="24" step="0.5" value="4"></label><label>Attack · ms<input class="dyn-attack" type="number" min="1" max="500" value="15"></label><label>Release · ms<input class="dyn-release" type="number" min="10" max="2000" value="150"></label></div>';
+ row.append(settings);
  kind.value=type;frequency.value=hz;amount.value=gain;
  function update(){
    amount.disabled=!['peaking','lowshelf','highshelf'].includes(kind.value);
    q.disabled=kind.value.endsWith('shelf');
+   dynamic.disabled=kind.value!=='peaking';settings.hidden=dynamic.disabled||!dynamic.checked;
  }
- kind.onchange=update;update();
+ kind.onchange=update;dynamic.onchange=update;update();
  row.querySelector('button').onclick=()=>{row.remove();invalidate()};
  $('bands').append(row);invalidate();
 }
@@ -140,6 +147,25 @@ function matrix(ctx,input,decode){
  }
  return merge;
 }
+// Feed-forward, band-limited peak detector. Parameter changes occur every 128 samples.
+function dynamicCurve(left,right,rate,hz,q,route,threshold,range,attack,release,ratio=2){
+ const w=2*Math.PI*hz/rate, alpha=Math.sin(w)/(2*q), a0=1+alpha;
+ const b0=alpha/a0,b2=-b0,a1=-2*Math.cos(w)/a0,a2=(1-alpha)/a0;
+ const state=[[0,0,0,0],[0,0,0,0]], gains=[];
+ const atk=Math.exp(-1/(rate*attack/1000)),rel=Math.exp(-1/(rate*release/1000));
+ let env=0;
+ for(let i=0;i<left.length;i++){
+   const inputs=route==='Mid'?[(left[i]+right[i])*0.5]:route==='Side'?[(left[i]-right[i])*0.5]:[left[i],right[i]];
+   let peak=0;
+   for(let c=0;c<inputs.length;c++){
+     const s=state[c],x=inputs[c],y=b0*x+b2*s[1]-a1*s[2]-a2*s[3];
+     s[1]=s[0];s[0]=x;s[3]=s[2];s[2]=y;peak=Math.max(peak,Math.abs(y));
+   }
+   const coefficient=peak>env?atk:rel;env=coefficient*env+(1-coefficient)*peak;
+   if(i%128===0)gains.push(Math.max(-range,Math.min(0,(threshold-20*Math.log10(Math.max(env,1e-12)))*(1-1/ratio))));
+ }
+ return gains;
+}
 function equalize(buffer){
  const ctx=new OfflineAudioContext(2,buffer.length,buffer.sampleRate);
  const src=ctx.createBufferSource();src.buffer=buffer;
@@ -151,6 +177,13 @@ function equalize(buffer){
    const filter=ctx.createBiquadFilter();filter.type=type.value;filter.frequency.value=+f.value;
    filter.Q.value=['highpass','lowpass'].includes(type.value)?20*Math.log10(+q.value):+q.value;
    filter.gain.value=+g.value;
+   if(type.value==='peaking' && row.querySelector('.dynamic').checked){
+     const inputs=[...row.querySelectorAll('.dynamic-settings input')];
+     if(inputs.some(input=>!input.checkValidity()||!Number.isFinite(input.valueAsNumber)))throw Error('Check the dynamic EQ settings.');
+     const [threshold,ratio,range,attack,release]=inputs.map(input=>input.valueAsNumber);
+     const curve=dynamicCurve(buffer.getChannelData(0),buffer.getChannelData(1),buffer.sampleRate,+f.value,+q.value,route.value,threshold,range,attack,release,ratio);
+     for(let i=0;i<curve.length;i++)filter.gain.setValueAtTime(+g.value+curve[i],i*128/buffer.sampleRate);
+   }
    if(route.value==='Stereo'){tail=tail.connect(filter);continue}
    const split=ctx.createChannelSplitter(2),merge=ctx.createChannelMerger(2);
    matrix(ctx,tail,false).connect(split);
