@@ -134,7 +134,41 @@ def eq_filters(bands, bypass, sample_rate):
     return filters
 
 
-def render_master(source, output, gain, filters, ceiling, sample_rate, compressor, limiter):
+def dynamic_filters(bands, sample_rate):
+    filters = []
+    for frequency, q, threshold, depth, attack, release in bands:
+        if not (2 <= frequency < sample_rate / 2 and 0.1 <= q <= 20
+                and -80 <= threshold <= 0 and 2 <= depth <= 24
+                and 0.01 <= attack <= 2000 and 0.01 <= release <= 2000):
+            raise ValueError("Dynamic EQ expects frequency from 2 Hz to below Nyquist, Q 0.1–20, "
+                             "threshold −80 to 0, max cut 2–24, and attack/release 0.01–2000 ms.")
+        # FFmpeg applies the bell gain twice at its center frequency.
+        filters.append(
+            f"adynamicequalizer=mode=cutabove:auto=disabled:precision=double:"
+            f"dfrequency={frequency}:tfrequency={frequency}:dqfactor={q}:tqfactor={q}:"
+            f"threshold={10 ** (threshold / 20)}:ratio=0.5:range={depth / 2}:attack={attack}:release={release}"
+        )
+    return filters
+
+
+def mid_side_graph(stereo, mid, side):
+    nodes = []
+    if stereo:
+        nodes.append("[0:a:0]" + ",".join(stereo) + "[stereo]")
+    source = "stereo" if stereo else "0:a:0"
+    nodes.append(f"[{source}]asplit=2[left_right_for_mid][left_right_for_side]")
+    nodes.append("[left_right_for_mid]pan=mono|c0=0.5*c0+0.5*c1" +
+                 "".join(f",{item}" for item in mid) + "[mid]")
+    nodes.append("[left_right_for_side]pan=mono|c0=0.5*c0-0.5*c1" +
+                 "".join(f",{item}" for item in side) + "[side]")
+    nodes.append("[mid][side]join=inputs=2:channel_layout=stereo:map=0.0-FL|1.0-FR,"
+                 "pan=stereo|c0=c0+c1|c1=c0-c1")
+    return ";".join(nodes)
+
+
+def render_master(source, output, gain, filters, ceiling, sample_rate, compressor, limiter, mid, side):
+    stereo = filters
+    filters = []
     if compressor:
         threshold, ratio, attack, release = compressor
         if not (-60 <= threshold <= 0 and 1 <= ratio <= 20
@@ -151,7 +185,14 @@ def render_master(source, output, gain, filters, ceiling, sample_rate, compresso
                         f"aresample={sample_rate}"])
     with TemporaryDirectory(prefix=".dva-", dir=output.parent) as directory:
         staged = Path(directory) / "master.wav"
-        run(*ffmpeg_input(source), "-loglevel", "error", "-af", ",".join(filters),
+        command = ffmpeg_input(source)
+        if mid or side:
+            graph = mid_side_graph(stereo, mid, side) + "," + ",".join(filters) + "[out]"
+            routing = ["-filter_complex", graph, "-map", "[out]"]
+            command = command[:-2]
+        else:
+            routing = ["-af", ",".join(stereo + filters)]
+        run(*command, "-loglevel", "error", *routing,
             "-map_metadata", "-1", "-c:a", "pcm_f32le", str(staged))
         report = measure(staged)
         peak = metric(report, "Peak", "dBFS")
@@ -173,6 +214,12 @@ def main():
                         help="Add an EQ band. TYPE is bell, low-shelf, high-shelf, high-pass, or low-pass.")
     parser.add_argument("--bypass-band", action="append", type=int,
                         help="Bypass one EQ band by its 1-based index. Repeat as needed.")
+    for channel in ("mid", "side"):
+        parser.add_argument(f"--{channel}-band", action="append", nargs=4, default=[],
+                            metavar=("TYPE", "HZ", "Q", "DB_OR_SLOPE"))
+    for flag in ("dynamic", "mid-dynamic", "side-dynamic"):
+        parser.add_argument(f"--{flag}", action="append", nargs=6, type=float, default=[],
+                            metavar=("HZ", "Q", "THRESHOLD", "MAX_CUT_DB", "ATTACK_MS", "RELEASE_MS"))
     parser.add_argument("--ceiling-dbtp", type=float, default=-1.0)
     parser.add_argument("--start-a", type=float, default=0.0)
     parser.add_argument("--start-b", type=float, default=0.0)
@@ -182,7 +229,8 @@ def main():
                         metavar=("THRESHOLD_DBFS", "RATIO", "ATTACK_MS", "RELEASE_MS"))
     parser.add_argument("--limit", action="store_true")
     args = parser.parse_args()
-    if args.action != "master" and (args.eq or args.band or args.bypass_band):
+    if args.action != "master" and (args.eq or args.band or args.bypass_band or args.mid_band
+                                    or args.side_band or args.dynamic or args.mid_dynamic or args.side_dynamic):
         parser.error("EQ settings apply to the master action.")
     source_path = args.source.resolve()
     source = str(source_path)
@@ -219,8 +267,11 @@ def main():
         sample_rate = int(stream["sample_rate"])
         bands = [("bell", *band) for band in (args.eq or [])] + (args.band or [])
         filters = eq_filters(bands, set(args.bypass_band or []), sample_rate)
+        filters.extend(dynamic_filters(args.dynamic, sample_rate))
+        mid = eq_filters(args.mid_band, set(), sample_rate) + dynamic_filters(args.mid_dynamic, sample_rate)
+        side = eq_filters(args.side_band, set(), sample_rate) + dynamic_filters(args.side_dynamic, sample_rate)
         render_master(source_path, target, args.gain_db, filters, args.ceiling_dbtp,
-                      sample_rate, args.compress, args.limit)
+                      sample_rate, args.compress, args.limit, mid, side)
         return
     if args.action == "waveform":
         if args.output.suffix.lower() != ".png":
