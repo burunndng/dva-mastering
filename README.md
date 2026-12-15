@@ -115,3 +115,24 @@ Use repeatable `--mid-band` and `--side-band` for static EQ. Use
 `--mid-dynamic` and `--side-dynamic` for dynamic EQ. Stereo EQ runs first.
 Within each route, static bands precede dynamic bands. The mid and side
 signals are decoded back to stereo before compression, gain, and limiting.
+
+## Stereo, multiband and color
+
+```sh
+python3 mastering.py correlation premaster.wav
+python3 mastering.py mono premaster.wav
+python3 mastering.py master premaster.wav master.wav --width 1.1 \
+  --crossover 200 3000 --low-compress -22 2 20 150 \
+  --mid-compress -20 1.5 20 150 --high-compress -18 1.5 10 120 \
+  --saturate-db 3 --clip-dbt -3 --limit
+```
+
+Correlation reports a full-track energy-weighted correlation coefficient.
+Mono audition uses FFplay. Width 0 is mono, 1 is unchanged, and 2 doubles
+the side signal. Multiband uses a three-band fourth-order crossover. Omit a
+band's compressor to bypass compression for that band. A crossover can alter
+phase even when the recombined magnitude is flat.
+
+Saturation uses 4× oversampled tanh with drive and compensating output gain.
+The hard clipper uses a dBFS threshold and 4× oversampling. Limiting and
+true-peak verification remain available after both. Effects are offline.
