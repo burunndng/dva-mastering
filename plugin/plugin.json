@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "dva-mastering",
+  "version": "0.1.0",
+  "description": "Measure, compare and review finished stereo premixes in ChatGPT Work Mode.",
+  "extensions": {"com.openai": {"interface": {
+    "displayName": "DVA Mastering",
+    "shortDescription": "Premaster analysis and review",
+    "defaultPrompt": "Analyze my attached stereo premaster."
+  }}}
+}
